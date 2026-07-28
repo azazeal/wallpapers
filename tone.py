@@ -24,10 +24,28 @@ PALETTES = {
     'violet':  [[0.30, 0.35, 0.85],
                 [0.05, 0.15, 0.45],
                 [0.75, 0.55, 0.90]],
+}
 
-    'abyss':   [[0.02, 0.10, 0.55],
-                [0.25, 0.55, 0.85],
-                [0.55, 0.85, 0.95]],
+# ramp palettes map a weighted sum of the bands through color stops
+# instead of mixing bands into RGB channels; for single-hue looks that
+# must sit on a themed base color. The stop at 0 is the background, so
+# ramps never produce pure black.
+RAMPS = {
+    'cobalt': {
+        'weights': (0.25, 0.35, 0.40),
+        'stops': [(0.00, '0e1216'),
+                  (0.45, '1e3a8a'),
+                  (0.78, '3b82f6'),
+                  (1.00, 'bcd3ff')],
+    },
+
+    'magma': {
+        'weights': (0.25, 0.35, 0.40),
+        'stops': [(0.00, '0e1216'),
+                  (0.45, '7f1d1d'),
+                  (0.78, 'f97316'),
+                  (1.00, 'fed7aa')],
+    },
 }
 
 
@@ -35,7 +53,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--hist', required=True, help='input .npy path')
     ap.add_argument('--out', required=True, help='output .png path')
-    ap.add_argument('--palette', default='classic', choices=sorted(PALETTES))
+    ap.add_argument('--palette', default='classic',
+                    choices=sorted(PALETTES) + sorted(RAMPS))
     ap.add_argument('--gamma', type=float, default=2.2,
                     help='per-band lift before mixing')
     ap.add_argument('--percentile', type=float, default=99.8,
@@ -44,6 +63,9 @@ def main():
                     help='black point: values below this crush to 0')
     ap.add_argument('--resize', default=None,
                     help='ImageMagick geometry, e.g. 2560x1440')
+    ap.add_argument('--weights', default=None,
+                    help='ramp palettes only: shallow,mid,deep band '
+                         'weights overriding the palette defaults')
     a = ap.parse_args()
 
     hist = np.load(a.hist).astype(np.float64)
@@ -57,10 +79,27 @@ def main():
         chans.append(v ** (1.0 / a.gamma))
     bands = np.stack(chans)  # (shallow, mid, deep), each (H, W) in [0, 1]
 
-    mix = np.asarray(PALETTES[a.palette])
-    rgb = np.einsum('cb,byx->cyx', mix, bands)
+    if a.palette in RAMPS:
+        spec = RAMPS[a.palette]
+        w = (np.asarray([float(x) for x in a.weights.split(',')])
+             if a.weights else np.asarray(spec['weights']))
+        v = np.einsum('b,byx->yx', w, bands)
 
-    rgb = np.clip((rgb - a.black) / (1.0 - a.black), 0.0, 1.0)
+        # the weighted sum rarely reaches 1.0 on its own, which would
+        # leave the top stops unused; renormalize so the hottest pixels
+        # span the full ramp.
+        v /= max(np.percentile(v, 99.95), 1e-9)
+
+        v = np.clip((v - a.black) / (1.0 - a.black), 0.0, 1.0)
+
+        xs = [pos for pos, _ in spec['stops']]
+        cols = np.array([[int(c[i:i + 2], 16) / 255.0 for i in (0, 2, 4)]
+                         for _, c in spec['stops']])
+        rgb = np.stack([np.interp(v, xs, cols[:, ch]) for ch in range(3)])
+    else:
+        mix = np.asarray(PALETTES[a.palette])
+        rgb = np.einsum('cb,byx->cyx', mix, bands)
+        rgb = np.clip((rgb - a.black) / (1.0 - a.black), 0.0, 1.0)
     img = (rgb * 255.0 + 0.5).astype(np.uint8).transpose(1, 2, 0)
 
     H, W = img.shape[:2]
@@ -69,7 +108,7 @@ def main():
     cmd = ['magick', 'ppm:-']
     if a.resize:
         cmd += ['-resize', a.resize]
-    cmd += [a.out]
+    cmd += ['-strip', '-define', 'png:compression-level=9', a.out]
     subprocess.run(cmd, input=ppm, check=True)
     print(a.out)
 
