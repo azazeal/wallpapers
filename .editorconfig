@@ -1,0 +1,25 @@
+# Follows ~/.claude/rules/editorconfig.md. Python project, so [*] is
+# space-indented with a tab override for the Makefile.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+insert_final_newline = true
+tab_width = unset
+trim_trailing_whitespace = true
+
+[*.py]
+indent_size = 4
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.md]
+indent_size = 2
+
+[Makefile]
+indent_size = unset
+indent_style = tab
+tab_width = unset

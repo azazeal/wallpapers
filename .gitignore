@@ -1,0 +1,4 @@
+/.envrc
+/hist/
+/out/
+*.npy
